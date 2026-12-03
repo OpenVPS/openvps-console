@@ -1,0 +1,31 @@
+name: openvps_console
+description: OpenVPS console
+publish_to: none
+version: 0.3.0+4
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.0
+  dartssh2: ^2.9.0
+  xterm: ^4.0.0
+  flutter_secure_storage: ^9.0.0
+dev_dependencies:
+  flutter_launcher_icons: ^0.14.0
+  flutter_native_splash: ^2.4.0
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: assets/icon.png
+  remove_alpha_ios: true
+flutter_native_splash:
+  color: '#ffffff'
+  image: assets/icon.png
+  android_12:
+    color: '#ffffff'
+    image: assets/icon.png
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon.png
