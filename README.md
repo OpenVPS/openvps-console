@@ -4,7 +4,7 @@ Small Flutter app (Android and iPhone): sign in with an OpenVPS API key, list yo
 
 - API: `https://api.openvps.dev/v1`, `Authorization: Bearer <key>`.
 - Key scopes needed: `profile:read`, `services:read`, and `services:credentials` (so the app can pre-fill the SSH password).
-- Server list: `GET /v1/services` (name, status, IPv4).
+- Server list: `GET /v1/services`, only items with `serviceType == vps` are shown (name, status, IPv4). A non-VPS item never opens the SSH screen.
 - SSH screen: host `ipv4`, port `ssh_port`, user `ssh_username`, password `root_password` when the API returns it. You can edit all fields and paste a private key.
 - The key is stored on the device with flutter_secure_storage. Nothing is sent anywhere except api.openvps.dev and your server.
 
@@ -30,5 +30,27 @@ flutter build apk --release --no-shrink --target-platform android-arm --split-pe
 ```
 
 Output: `build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk`. Use `android-arm64` for 64-bit phones.
+
+## Security notes
+
+- API key: kept in flutter_secure_storage (Android Keystore / iOS Keychain). SSH passwords are never saved; they come from the API per connection, or you type them.
+- SSH host key: trust on first use. The key fingerprint is saved per host:port; if it changes the app refuses to connect until you tap "Forget saved host key".
+- Optional biometric / screen-lock gate (menu > Lock with biometrics), asked on start and after 30 s in the background.
+- Privacy policy and terms open the pages on openvps.dev.
+
+## Release signing
+
+Release builds are signed with the debug key unless `android/key.properties` exists (never commit it or the keystore):
+
+```
+storeFile=/path/to/upload-keystore.jks
+storePassword=...
+keyAlias=upload
+keyPassword=...
+```
+
+Then `flutter build appbundle --release` gives the .aab for Google Play.
+
+Platform files to copy over the generated ones after `flutter create`: `android/app/src/main/AndroidManifest.xml`, `android/app/build.gradle.kts`, `android/app/src/main/kotlin/dev/openvps/openvps_console/MainActivity.kt` (FlutterFragmentActivity, needed for biometrics), and the four `android/app/src/main/res/values*/styles.xml` files (AppCompat parents, needed for the biometric dialog). All are in this repo at those paths.
 
 Releases (APK files) are on the Releases page of this repo.
