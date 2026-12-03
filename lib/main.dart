@@ -1,14 +1,31 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:local_auth/local_auth.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:xterm/xterm.dart';
 
 const apiBase = 'https://api.openvps.dev/v1';
 const store = FlutterSecureStorage();
+const privacyUrl = 'https://openvps.dev/privacy-policy';
+const termsUrl = 'https://openvps.dev/terms-of-service';
+const brand = Color(0xFFFF9A00);
+const ink = Color(0xFF101014);
+const card = Color(0xFF1B1B22);
+
+Future<void> openUrl(String u) => launchUrl(Uri.parse(u), mode: LaunchMode.externalApplication);
+
+Widget legalLinks() => Wrap(alignment: WrapAlignment.center, children: [
+      TextButton(onPressed: () => openUrl(privacyUrl), child: const Text('Privacy policy')),
+      TextButton(onPressed: () => openUrl(termsUrl), child: const Text('Terms of service')),
+    ]);
+
+bool isVps(Map m) => '${m['serviceType']}'.toLowerCase() == 'vps';
 
 void main() => runApp(const App());
 
@@ -17,9 +34,109 @@ class App extends StatelessWidget {
   @override
   Widget build(BuildContext c) => MaterialApp(
         title: 'OpenVPS',
-        theme: ThemeData.dark(useMaterial3: true),
-        home: const Gate(),
+        theme: ThemeData(
+          useMaterial3: true,
+          brightness: Brightness.dark,
+          colorScheme: ColorScheme.fromSeed(seedColor: brand, brightness: Brightness.dark)
+              .copyWith(primary: brand, onPrimary: Colors.black, surface: ink),
+          scaffoldBackgroundColor: ink,
+          appBarTheme: const AppBarTheme(backgroundColor: ink, surfaceTintColor: Colors.transparent),
+          cardTheme: CardThemeData(color: card, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+          inputDecorationTheme: InputDecorationTheme(border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+        ),
+        home: const Lock(child: Gate()),
       );
+}
+
+class Lock extends StatefulWidget {
+  final Widget child;
+  const Lock({super.key, required this.child});
+  @override
+  State<Lock> createState() => _LockState();
+}
+
+class _LockState extends State<Lock> with WidgetsBindingObserver {
+  final auth = LocalAuthentication();
+  bool locked = false, ready = false, busy = false;
+  DateTime? pausedAt;
+  String? msg;
+  int gen = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    store.read(key: 'bio_lock').then((v) {
+      setState(() { locked = v == '1'; ready = true; });
+      if (locked) unlock();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState st) async {
+    if (busy) return;
+    if (st == AppLifecycleState.paused) pausedAt = DateTime.now();
+    if (st == AppLifecycleState.resumed && pausedAt != null) {
+      final away = DateTime.now().difference(pausedAt!);
+      pausedAt = null;
+      if (away.inSeconds > 30 && await store.read(key: 'bio_lock') == '1') {
+        setState(() => locked = true);
+        unlock();
+      }
+    }
+  }
+
+  Future<void> unlock() async {
+    if (busy) return;
+    busy = true;
+    try {
+      final ok = await auth.authenticate(localizedReason: 'Unlock OpenVPS');
+      if (ok && mounted) setState(() { locked = false; msg = null; });
+    } catch (e) {
+      if (mounted) setState(() => msg = '$e');
+    } finally {
+      busy = false;
+    }
+  }
+
+  Future<void> reset() async {
+    await store.delete(key: 'bio_lock');
+    await store.delete(key: 'api_key');
+    setState(() { locked = false; gen++; });
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    if (!ready) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    return Stack(children: [
+      KeyedSubtree(key: ValueKey(gen), child: widget.child),
+      if (locked)
+        Positioned.fill(
+          child: Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Image.asset('assets/icon.png', width: 72, height: 72),
+                  const SizedBox(height: 16),
+                  const Text('OpenVPS is locked', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+                  if (msg != null) Padding(padding: const EdgeInsets.all(8), child: Text(msg!, textAlign: TextAlign.center)),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(onPressed: unlock, icon: const Icon(Icons.fingerprint), label: const Text('Unlock')),
+                  TextButton(onPressed: reset, child: const Text('Sign out and remove lock')),
+                ]),
+              ),
+            ),
+          ),
+        ),
+    ]);
+  }
 }
 
 class Api {
@@ -98,18 +215,40 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext c) => Scaffold(
-        appBar: AppBar(title: const Text('OpenVPS')),
-        body: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(children: [
-            const Text('Paste an API key (profile:read + services:read) from your OpenVPS profile page.'),
-            const SizedBox(height: 12),
-            TextField(controller: ctl, obscureText: true,
-                decoration: const InputDecoration(labelText: 'API key', border: OutlineInputBorder())),
-            if (err != null) Padding(padding: const EdgeInsets.all(8), child: Text(err!, style: const TextStyle(color: Colors.redAccent))),
-            const SizedBox(height: 12),
-            FilledButton(onPressed: busy ? null : go, child: Text(busy ? '...' : 'Sign in')),
-          ]),
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(children: [
+                  ClipRRect(borderRadius: BorderRadius.circular(18), child: Image.asset('assets/icon.png', width: 88, height: 88)),
+                  const SizedBox(height: 16),
+                  const Text('OpenVPS', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  const Text('Console for your servers', style: TextStyle(color: Colors.white60)),
+                  const SizedBox(height: 28),
+                  TextField(
+                      controller: ctl,
+                      obscureText: true,
+                      decoration: const InputDecoration(labelText: 'API key', prefixIcon: Icon(Icons.vpn_key_outlined))),
+                  const SizedBox(height: 6),
+                  const Text(
+                      'Create a key on openvps.dev (Profile, API) with: profile:read, services:read, services:credentials.',
+                      style: TextStyle(fontSize: 12, color: Colors.white54)),
+                  if (err != null)
+                    Padding(padding: const EdgeInsets.all(8), child: Text(err!, style: const TextStyle(color: Colors.redAccent))),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: FilledButton(onPressed: busy ? null : go, child: Text(busy ? 'Checking...' : 'Sign in'))),
+                  const SizedBox(height: 16),
+                  legalLinks(),
+                ]),
+              ),
+            ),
+          ),
         ),
       );
 }
@@ -137,32 +276,93 @@ class _ServersScreenState extends State<ServersScreen> {
     return '';
   }
 
+  bool bio = false;
+  @override
+  void initState() {
+    super.initState();
+    store.read(key: 'bio_lock').then((v) => setState(() => bio = v == '1'));
+  }
+
+  Future<void> toggleBio() async {
+    final m = ScaffoldMessenger.of(context);
+    if (bio) {
+      await store.delete(key: 'bio_lock');
+      setState(() => bio = false);
+      return;
+    }
+    try {
+      final a = LocalAuthentication();
+      if (!await a.isDeviceSupported()) {
+        m.showSnackBar(const SnackBar(content: Text('This phone has no screen lock or biometrics set up')));
+        return;
+      }
+      if (await a.authenticate(localizedReason: 'Turn on app lock')) {
+        await store.write(key: 'bio_lock', value: '1');
+        setState(() => bio = true);
+      }
+    } catch (e) {
+      m.showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Widget tile(BuildContext c, Map<String, dynamic> m) {
+    final name = pick(m, ['serviceName', 'name', 'id']);
+    final ip = pick(m, ['ipv4']);
+    final st = pick(m, ['vpsStatus', 'status']);
+    final up = st == 'running';
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        leading: CircleAvatar(
+            backgroundColor: brand.withOpacity(0.15), child: const Icon(Icons.dns_outlined, color: brand)),
+        title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: Text(ip.isEmpty ? 'No IP yet' : ip),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.circle, size: 10, color: up ? Colors.greenAccent : Colors.orangeAccent),
+          const SizedBox(width: 6),
+          Text(st),
+          const SizedBox(width: 8),
+          const Icon(Icons.terminal),
+        ]),
+        onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => ConnectScreen(host: ip, raw: m))),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext c) => Scaffold(
         appBar: AppBar(title: const Text('Servers'), actions: [
           IconButton(icon: const Icon(Icons.refresh), onPressed: () => setState(() => f = load())),
-          IconButton(icon: const Icon(Icons.logout), onPressed: widget.onLogout),
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'bio') toggleBio();
+              if (v == 'privacy') openUrl(privacyUrl);
+              if (v == 'terms') openUrl(termsUrl);
+              if (v == 'out') widget.onLogout();
+            },
+            itemBuilder: (_) => [
+              CheckedPopupMenuItem(value: 'bio', checked: bio, child: const Text('Lock with biometrics')),
+              const PopupMenuItem(value: 'privacy', child: Text('Privacy policy')),
+              const PopupMenuItem(value: 'terms', child: Text('Terms of service')),
+              const PopupMenuItem(value: 'out', child: Text('Sign out')),
+            ],
+          ),
         ]),
         body: FutureBuilder<List<dynamic>>(
           future: f,
           builder: (c, s) {
-            if (s.hasError) return Center(child: Text('${s.error}'));
+            if (s.hasError) return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text('${s.error}')));
             if (!s.hasData) return const Center(child: CircularProgressIndicator());
-            if (s.data!.isEmpty) return const Center(child: Text('No services'));
-            return ListView(children: [
-              for (final raw in s.data!)
-                Builder(builder: (c) {
-                  final m = Map<String, dynamic>.from(raw as Map);
-                  final name = pick(m, ['serviceName', 'name', 'hostname', 'label', 'plan', 'id']);
-                  final ip = pick(m, ['ip', 'ipv4', 'ip_address', 'public_ip', 'host']);
-                  return ListTile(
-                    title: Text(name.isEmpty ? 'service' : name),
-                    subtitle: Text([ip, pick(m, ['vpsStatus', 'status'])].where((e) => e.isNotEmpty).join('  ·  ')),
-                    trailing: const Icon(Icons.terminal),
-                    onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => ConnectScreen(host: ip, raw: m))),
-                  );
-                }),
-            ]);
+            final vps = [
+              for (final e in s.data!)
+                if (e is Map && isVps(e)) Map<String, dynamic>.from(e)
+            ];
+            if (vps.isEmpty) return const Center(child: Text('No VPS servers on this account'));
+            return RefreshIndicator(
+              onRefresh: () async => setState(() => f = load()),
+              child: ListView(children: [for (final m in vps) tile(c, m)]),
+            );
           },
         ),
       );
@@ -182,8 +382,19 @@ class _ConnectScreenState extends State<ConnectScreen> {
   late final user = TextEditingController(text: '${widget.raw['ssh_username'] ?? 'root'}');
   late final pass = TextEditingController(text: (widget.raw['root_password'] ?? widget.raw['ssh_password'] ?? '').toString());
   final pkey = TextEditingController();
+  Future<void> forgetKey() async {
+    await store.delete(key: hostKeyId(host.text.trim(), int.tryParse(port.text) ?? 22));
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved host key removed')));
+  }
+
   @override
-  Widget build(BuildContext c) => Scaffold(
+  Widget build(BuildContext c) {
+    if (!isVps(widget.raw)) {
+      return Scaffold(
+          appBar: AppBar(title: const Text('SSH')),
+          body: const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('This service is not a VPS, so there is no SSH terminal for it.'))));
+    }
+    return Scaffold(
         appBar: AppBar(title: const Text('SSH')),
         body: ListView(padding: const EdgeInsets.all(16), children: [
           TextField(controller: host, decoration: const InputDecoration(labelText: 'Host')),
@@ -195,19 +406,29 @@ class _ConnectScreenState extends State<ConnectScreen> {
           FilledButton(
             onPressed: () => Navigator.push(c, MaterialPageRoute(builder: (_) => TermScreen(
                 host: host.text.trim(), port: int.tryParse(port.text) ?? 22,
-                user: user.text.trim(), pass: pass.text, pem: pkey.text.trim()))),
+                user: user.text.trim(), pass: pass.text, pem: pkey.text.trim(), vps: isVps(widget.raw)))),
             child: const Text('Connect'),
           ),
+          TextButton(onPressed: forgetKey, child: const Text('Forget saved host key (use after reinstalling the server)')),
           ExpansionTile(title: const Text('API data for this service'),
-              children: [SelectableText(const JsonEncoder.withIndent(' ').convert(widget.raw))]),
+              children: [SelectableText(const JsonEncoder.withIndent(' ').convert(safeRaw(widget.raw)))]),
         ]),
       );
+  }
 }
+
+String hostKeyId(String host, int port) => 'hostkey:$host:$port';
+
+String hex(Uint8List b) => b.map((x) => x.toRadixString(16).padLeft(2, '0')).join(':');
+
+// Never show the root password in the "API data" box.
+Map safeRaw(Map m) => {for (final e in m.entries) e.key: ('${e.key}'.contains('password') && e.value != null) ? '********' : e.value};
 
 class TermScreen extends StatefulWidget {
   final String host, user, pass, pem;
   final int port;
-  const TermScreen({super.key, required this.host, required this.port, required this.user, required this.pass, required this.pem});
+  final bool vps;
+  const TermScreen({super.key, required this.host, required this.port, required this.user, required this.pass, required this.pem, required this.vps});
   @override
   State<TermScreen> createState() => _TermScreenState();
 }
@@ -249,10 +470,28 @@ class _TermScreenState extends State<TermScreen> {
 
   Future<void> connect() async {
     try {
+      if (!widget.vps) {
+        term.write('Refusing to connect: not a VPS service.\r\n');
+        return;
+      }
       term.write('Connecting to ${widget.host}:${widget.port}...\r\n');
       final sock = await SSHSocket.connect(widget.host, widget.port, timeout: const Duration(seconds: 15));
       client = SSHClient(sock,
           username: widget.user,
+          onVerifyHostKey: (type, fp) async {
+            // Trust on first use: remember the key, refuse if it changes later.
+            final id = hostKeyId(widget.host, widget.port);
+            final now = '$type ${hex(fp)}';
+            final saved = await store.read(key: id);
+            if (saved == null) {
+              await store.write(key: id, value: now);
+              term.write('New host. Saved key: $now\r\n');
+              return true;
+            }
+            if (saved == now) return true;
+            term.write('\r\nWARNING: the host key changed.\r\nSaved: $saved\r\nNow:   $now\r\nNot connecting. If you reinstalled the server, go back and tap "Forget saved host key".\r\n');
+            return false;
+          },
           onPasswordRequest: () => widget.pass,
           identities: widget.pem.isEmpty ? null : SSHKeyPair.fromPem(widget.pem));
       shell = await client!.shell(pty: SSHPtyConfig(width: term.viewWidth, height: term.viewHeight));
