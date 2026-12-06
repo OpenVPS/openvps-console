@@ -3,9 +3,9 @@
 A small mobile console for [OpenVPS](https://openvps.dev) servers. Sign in with an API key, see your VPS servers, and open an SSH terminal from your phone. Android and iOS, built with Flutter.
 
 <p align="center">
-  <img src="https://video-cdn.openvps.dev/videos/console/lock-screen.jpg" width="230" alt="Lock screen with biometric unlock">
-  <img src="https://video-cdn.openvps.dev/videos/console/ssh-connect.jpg" width="230" alt="SSH connection form">
-  <img src="https://video-cdn.openvps.dev/videos/console/terminal.jpg" width="230" alt="Connected SSH terminal">
+  <img src="https://video-cdn.openvps.dev/videos/console/lock-screen.jpg?v=2" width="230" alt="Lock screen with biometric unlock">
+  <img src="https://video-cdn.openvps.dev/videos/console/ssh-connect.jpg?v=2" width="230" alt="SSH connection form">
+  <img src="https://video-cdn.openvps.dev/videos/console/terminal.jpg?v=2" width="230" alt="Connected SSH terminal">
 </p>
 
 ## Features
